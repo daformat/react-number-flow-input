@@ -1,5 +1,11 @@
 # @daformat/react-number-flow-input
 
+## 1.1.2
+
+### Patch Changes
+
+- be71970: (feat): Always accept both . and , as decimal separator when typing or pasting
+
 ## 1.1.1
 
 ### Patch Changes
