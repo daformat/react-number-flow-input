@@ -64,6 +64,59 @@ export const cleanText = (
   return { cleanedText, leadingZerosRemoved };
 };
 
+/**
+ * Whether `char` is accepted as a decimal separator when typing or
+ * pasting. Both `.` and `,` are always accepted regardless of locale,
+ * plus the locale's own decimal character when it's something else
+ * (e.g. "٫" in ar-EG). Whatever the user typed, the value is stored
+ * internally with `.` as the decimal.
+ */
+export const isDecimalInputCharacter = (
+  char: string,
+  localeDecimal: string,
+): boolean => char === "." || char === "," || char === localeDecimal;
+
+/**
+ * Normalize the separators of pasted `text` to the internal `.` decimal
+ * (see `isDecimalInputCharacter`), before validation:
+ *
+ * - a single separator is the decimal ("1,5" → "1.5");
+ * - the same separator repeated is grouping and gets dropped
+ *   ("1,234,567" → "1234567");
+ * - mixed separators make the last one the decimal and drop the earlier
+ *   group ones ("1,234.24" and "1.234,24" → "1234.24").
+ */
+export const normalizeDecimalInput = (
+  text: string,
+  localeDecimal: string,
+): string => {
+  const chars = Array.from(text);
+  const isSeparator = (char: string) =>
+    isDecimalInputCharacter(char, localeDecimal);
+
+  let lastSeparatorIndex = -1;
+  let separatorCount = 0;
+  const separatorKinds = new Set<string>();
+  chars.forEach((char, index) => {
+    if (isSeparator(char)) {
+      lastSeparatorIndex = index;
+      separatorCount++;
+      separatorKinds.add(char);
+    }
+  });
+  const decimalIndex =
+    separatorCount === 1 || separatorKinds.size > 1 ? lastSeparatorIndex : -1;
+
+  return chars
+    .map((char, index) => {
+      if (!isSeparator(char)) {
+        return char;
+      }
+      return index === decimalIndex ? "." : "";
+    })
+    .join("");
+};
+
 export const parseNumberValue = (
   cleanedText: string,
 ): MaybeUndefined<number> => {

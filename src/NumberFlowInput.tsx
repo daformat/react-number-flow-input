@@ -41,6 +41,8 @@ import { moveElementPreservingAnimation } from "./utils/moveElementPreservingAni
 import { isNonNullable } from "./utils/nullable.js";
 import {
   cleanText,
+  isDecimalInputCharacter,
+  normalizeDecimalInput,
   parseNumberValue,
   sanitizeValueProp,
 } from "./utils/textCleaning.js";
@@ -138,7 +140,11 @@ export type NumberFlowInputCommonProps = {
   /**
    * Locale for number formatting.
    * If provided, decimal and group separators will be inferred from this locale.
-   * The input will accept both '.' and the locale-specific decimal separator.
+   * When typing or pasting, the input always accepts '.' and ',' as the
+   * decimal separator, plus the locale-specific one if it's different.
+   * In pasted text, a repeated separator is treated as grouping
+   * ("1,234,567" → 1234567) and when both are mixed the last one is the
+   * decimal ("1,234.24" and "1.234,24" → 1234.24).
    */
   locale?: Intl.UnicodeBCP47LocaleIdentifier | Intl.Locale;
   /**
@@ -287,7 +293,8 @@ export const NumberFlowInput = forwardRef<HTMLElement, NumberFlowInputProps>(
     // Locale-only separators (independent of `format`). Used by input
     // handling (paste, decimal-key acceptance, separator-skipping
     // arrow navigation) which always understands the locale decimal
-    // even when display formatting is off.
+    // (on top of the always-accepted '.' and ',') even when display
+    // formatting is off.
     const computeLocaleSeparators = useCallback(
       (): Separators => getLocaleSeparators(locale),
       [locale],
@@ -4237,9 +4244,10 @@ export const NumberFlowInput = forwardRef<HTMLElement, NumberFlowInputProps>(
         // Prevent default for other character inputs
         event.preventDefault();
 
-        // Handle decimal point input - accept both '.' and locale decimal separator
+        // Handle decimal point input - accept '.', ',' and the locale
+        // decimal separator (which may be neither, e.g. "٫" in ar-EG)
         const { decimal } = computeLocaleSeparators();
-        if (key === "." || key === decimal) {
+        if (isDecimalInputCharacter(key, decimal)) {
           // Only allow one decimal point (internally stored as '.')
           if (!currentText.includes(".")) {
             // Prevent typing decimal when cursor is at position 0 and text starts with "-"
@@ -4425,12 +4433,12 @@ export const NumberFlowInput = forwardRef<HTMLElement, NumberFlowInputProps>(
         event.preventDefault();
         let pastedText = event.clipboardData.getData("text");
 
-        // Convert locale decimal separator to '.' for internal storage
+        // Normalize separators ('.', ',' and the locale decimal) to the
+        // internal '.': a single one is the decimal, a repeated one is
+        // grouping ("1,234,567"), and when kinds are mixed ("1,234.24" /
+        // "1.234,24") the last one is the decimal and the rest grouping.
         const { decimal } = computeLocaleSeparators();
-        if (decimal !== ".") {
-          // Replace locale decimal with '.' and also accept '.' as-is
-          pastedText = pastedText.replace(new RegExp(`\\${decimal}`, "g"), ".");
-        }
+        pastedText = normalizeDecimalInput(pastedText, decimal);
 
         // Validate: only allow digits, optional minus at start, optional single decimal
         if (!/^-?\d*\.?\d*$/.test(pastedText)) {
