@@ -1,5 +1,11 @@
 # @daformat/react-number-flow-input
 
+## 1.1.3
+
+### Patch Changes
+
+- abc93c6: (fix): Fix parent transform transitions getting stuck while digits animate, and barrel wheels lingering when the input is hidden mid-animation
+
 ## 1.1.2
 
 ### Patch Changes
