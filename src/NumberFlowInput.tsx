@@ -18,6 +18,8 @@ import {
   clearBarrelWheelsAndSpans,
   getAllBarrelWheels,
   getBarrelWheel,
+  hasActiveAnimations,
+  measureRelativeRect,
   repositionBarrelWheel,
   setWidthConstraints,
   temporarilyRemoveAncestorsTransform,
@@ -685,9 +687,6 @@ export const NumberFlowInput = forwardRef<HTMLElement, NumberFlowInputProps>(
       }
 
       const now = performance.now();
-      const supportsGetAnimations =
-        typeof (Element.prototype as unknown as { getAnimations?: unknown })
-          .getAnimations === "function";
 
       wheelEls.forEach((wheel) => {
         const endAtAttr = wheel.getAttribute("data-anim-end-at");
@@ -701,18 +700,8 @@ export const NumberFlowInput = forwardRef<HTMLElement, NumberFlowInputProps>(
           return;
         }
 
-        if (supportsGetAnimations) {
-          const anims = (
-            wheel as HTMLElement & {
-              getAnimations: (opts?: { subtree?: boolean }) => Animation[];
-            }
-          ).getAnimations({ subtree: true });
-          const stillAnimating = anims.some(
-            (a) => a.playState === "running" || a.playState === "paused",
-          );
-          if (stillAnimating) {
-            return;
-          }
+        if (hasActiveAnimations(wheel)) {
+          return;
         }
 
         cleanupBarrelWheel(wheel);
@@ -2405,17 +2394,32 @@ export const NumberFlowInput = forwardRef<HTMLElement, NumberFlowInputProps>(
               //     all. The opacity transition on `wheel` is then the
               //     only signal that cleanup is ready to run.
               //
-              // `{once: true}` is intentional: the first transitionend
-              // observed inside the wheel (opacity, translate, transform,
-              // or `--digit-position`) marks the end of the entrance
-              // animation. All these transitions share the same 0.4s
-              // duration so they land together; firing on the first one is
-              // safe.
-              wheel.addEventListener(
-                "transitionend",
-                () => cleanupBarrelWheel(wheel),
-                { once: true },
-              );
+              // Cleanup is intentionally one-shot (`onWheelDone` removes both
+              // listeners): the first transitionend observed inside the wheel
+              // (opacity, translate, transform, or `--digit-position`) marks
+              // the end of the entrance animation. All these transitions share
+              // the same 0.4s duration so they land together; firing on the
+              // first one is safe.
+              //
+              // `transitioncancel` runs the same cleanup when nothing is left
+              // animating (e.g. an ancestor got `display: none`): no
+              // `transitionend` will follow, which would leave the wheel
+              // overlaying the char span until the next edit. Retargeting a
+              // reused wheel mid-roll also fires `transitioncancel`, but a
+              // replacement transition is already running by then, so the
+              // wheel must stay until that one ends.
+              const onWheelDone = () => {
+                wheel.removeEventListener("transitionend", onWheelDone);
+                wheel.removeEventListener("transitioncancel", onWheelCancel);
+                cleanupBarrelWheel(wheel);
+              };
+              const onWheelCancel = () => {
+                if (!hasActiveAnimations(wheel)) {
+                  onWheelDone();
+                }
+              };
+              wheel.addEventListener("transitionend", onWheelDone);
+              wheel.addEventListener("transitioncancel", onWheelCancel);
 
               wheel.style.position = "absolute";
               wheel.style.display = "flex";
@@ -2437,14 +2441,15 @@ export const NumberFlowInput = forwardRef<HTMLElement, NumberFlowInputProps>(
                   return;
                 }
                 const parent = spanRef.current.parentElement;
-                const trCleanup = temporarilyRemoveAncestorsTransform(charSpan);
-                const rect = charSpan.getBoundingClientRect();
-                const parentRect = parent.getBoundingClientRect();
-                wheel.style.left = `${rect.left - parentRect.left}px`;
-                wheel.style.top = `${rect.top - parentRect.top}px`;
+                // Non-mutating on purpose: this runs every frame, and stripping
+                // ancestor transforms here would restart any running ancestor
+                // `transition: transform` (e.g. a scale-to-fit wrapper) each
+                // frame, so it would never finish.
+                const rect = measureRelativeRect(charSpan, parent);
+                wheel.style.left = `${rect.left}px`;
+                wheel.style.top = `${rect.top}px`;
                 wheel.style.width = `${rect.width}px`;
                 wheel.style.height = `${rect.height}px`;
-                trCleanup();
                 requestAnimationFrame(trackWheelPosition);
               };
               requestAnimationFrame(trackWheelPosition);

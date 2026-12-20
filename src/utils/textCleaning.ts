@@ -151,11 +151,15 @@ export const sanitizeValueProp = (
   value: number | string | null | undefined,
   autoAddLeadingZero: boolean,
 ): string | undefined => {
-  if (value === undefined || value === null) return undefined;
+  if (value === undefined || value === null) {
+    return undefined;
+  }
   if (typeof value === "number") {
     return Number.isFinite(value) ? value.toString() : undefined;
   }
-  if (typeof value !== "string") return undefined;
+  if (typeof value !== "string") {
+    return undefined;
+  }
   const { cleanedText } = cleanText(value, autoAddLeadingZero);
   return cleanedText;
 };

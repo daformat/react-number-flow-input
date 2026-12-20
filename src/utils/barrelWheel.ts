@@ -6,6 +6,12 @@ export interface BarrelWheelData {
 }
 
 // removes all transforms on ancestors, returns a cleanup function that restores them
+//
+// The cleanup restores each ancestor's *inline* style exactly as it was before.
+// It must not write back the computed values: while an ancestor is mid
+// `transition: transform` the computed value is an interpolated in-flight
+// matrix, and pinning that as the inline style retargets the transition to it,
+// so the ancestor ends up permanently stuck at the wrong transform.
 export const temporarilyRemoveAncestorsTransform = (
   element: Maybe<Element>,
 ) => {
@@ -19,15 +25,19 @@ export const temporarilyRemoveAncestorsTransform = (
   let parent = element.parentElement;
   while (parent) {
     const computedStyle = window.getComputedStyle(parent);
-    const transform = computedStyle.transform;
-    const scale = computedStyle.scale;
-    const rotate = computedStyle.rotate;
-    const translate = computedStyle.translate;
-    const hasAny = [transform, scale, rotate, translate].some(
-      (v) => v !== "none",
-    );
+    const hasAny = [
+      computedStyle.transform,
+      computedStyle.scale,
+      computedStyle.rotate,
+      computedStyle.translate,
+    ].some((v) => v !== "none");
     if (hasAny) {
-      cache.set(parent, { transform, scale, rotate, translate });
+      cache.set(parent, {
+        transform: parent.style.transform,
+        scale: parent.style.scale,
+        rotate: parent.style.rotate,
+        translate: parent.style.translate,
+      });
       parent.style.transform = "none";
       parent.style.scale = "1";
       parent.style.rotate = "0deg";
@@ -45,6 +55,44 @@ export const temporarilyRemoveAncestorsTransform = (
       });
     }
   };
+};
+
+// Measures `element` relative to `container` in the container's own (untransformed)
+// coordinate space, without touching any ancestor's style. Used by per-frame loops,
+// where `temporarilyRemoveAncestorsTransform` would restart any running ancestor
+// transition on every frame and keep it from ever progressing. Compensates for
+// uniform scale only; rotation and skew on ancestors are not compensated.
+export const measureRelativeRect = (
+  element: HTMLElement,
+  container: HTMLElement,
+): { left: number; top: number; width: number; height: number } => {
+  const rect = element.getBoundingClientRect();
+  const containerRect = container.getBoundingClientRect();
+  const scaleX =
+    container.offsetWidth > 0 ? containerRect.width / container.offsetWidth : 1;
+  const scaleY =
+    container.offsetHeight > 0
+      ? containerRect.height / container.offsetHeight
+      : 1;
+  const sx = scaleX > 0 ? scaleX : 1;
+  const sy = scaleY > 0 ? scaleY : 1;
+  return {
+    left: (rect.left - containerRect.left) / sx,
+    top: (rect.top - containerRect.top) / sy,
+    width: rect.width / sx,
+    height: rect.height / sy,
+  };
+};
+
+// Whether `element` or any of its descendants still has a running or paused
+// animation/transition. Returns false where `getAnimations` is unavailable (jsdom).
+export const hasActiveAnimations = (element: HTMLElement): boolean => {
+  if (typeof element.getAnimations !== "function") {
+    return false;
+  }
+  return element
+    .getAnimations({ subtree: true })
+    .some((a) => a.playState === "running" || a.playState === "paused");
 };
 
 export const cleanupWidthAnimation = (charSpan: HTMLElement): void => {

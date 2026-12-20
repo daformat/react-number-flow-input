@@ -3427,6 +3427,37 @@ describe("NumberFlowInput", () => {
         });
       });
 
+      it.each([
+        { playState: "running", remaining: 1, when: "a retargeted roll runs" },
+        { playState: null, remaining: 0, when: "nothing is left animating" },
+      ])(
+        "leaves $remaining wheel(s) on transitioncancel when $when",
+        async ({ playState, remaining }) => {
+          const { rerender } = render(<NumberFlowInput value={1} />);
+          const parent = getInput().parentElement!;
+          rerender(<NumberFlowInput value={5} />);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+
+          const wheel = parent.querySelector("[data-barrel-wheel]")!;
+          // jsdom has no Web Animations API, so stub what the browser reports.
+          wheel.getAnimations = () =>
+            playState ? [{ playState } as Animation] : [];
+          const wrapper = wheel.querySelector(
+            "[data-barrel-wheel-digits-wrapper]",
+          )!;
+          fireEvent(wrapper, new Event("transitioncancel", { bubbles: true }));
+          expect(parent.querySelectorAll("[data-barrel-wheel]")).toHaveLength(
+            remaining,
+          );
+
+          // The roll that replaced the cancelled one still cleans up.
+          fireEvent.transitionEnd(wrapper, { propertyName: "transform" });
+          expect(parent.querySelectorAll("[data-barrel-wheel]")).toHaveLength(
+            0,
+          );
+        },
+      );
+
       it("removes every barrel wheel after a decimal-value swap", async () => {
         // Same as above but with a fractional value, since the integer/
         // decimal split takes a different code path through

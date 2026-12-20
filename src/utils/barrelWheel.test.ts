@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   cleanupWidthAnimation,
   clearBarrelWheelsAndSpans,
   getAllBarrelWheels,
   getBarrelWheel,
+  measureRelativeRect,
   repositionBarrelWheel,
   setWidthConstraints,
   temporarilyRemoveAncestorsTransform,
@@ -52,9 +53,90 @@ describe("temporarilyRemoveAncestorsTransform", () => {
     expect(parent.style.transform).toBe("translateY(50%)");
   });
 
+  it("restores the authored inline value, never the computed one", () => {
+    // A mid-flight `transition: transform` reports an interpolated computed
+    // value; writing that back inline would retarget the transition.
+    const parent = document.createElement("div");
+    const child = document.createElement("span");
+    parent.style.transform = "scale(0.5)";
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+    const computedSpy = vi.spyOn(window, "getComputedStyle").mockReturnValue({
+      transform: "matrix(0.88, 0, 0, 0.88, 0, 0)",
+      scale: "none",
+      rotate: "none",
+      translate: "none",
+    } as unknown as CSSStyleDeclaration);
+
+    const restore = temporarilyRemoveAncestorsTransform(child);
+    expect(parent.style.transform).toBe("none");
+    restore();
+    computedSpy.mockRestore();
+
+    expect(parent.style.transform).toBe("scale(0.5)");
+  });
+
   it("returns a no-op cleanup when given a null element", () => {
     const cleanup = temporarilyRemoveAncestorsTransform(null);
     expect(() => cleanup()).not.toThrow();
+  });
+});
+
+describe("measureRelativeRect", () => {
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({
+      left,
+      top,
+      width,
+      height,
+      right: left + width,
+      bottom: top + height,
+      x: left,
+      y: top,
+      toJSON: () => ({}),
+    }) as DOMRect;
+
+  it("returns the element's box in the container's untransformed space without touching styles", () => {
+    const container = document.createElement("div");
+    const el = document.createElement("span");
+    container.style.transform = "scale(0.5)";
+    container.appendChild(el);
+    document.body.appendChild(container);
+    // Container is 200px wide in layout but painted at 100px (scale .5).
+    Object.defineProperty(container, "offsetWidth", { value: 200 });
+    Object.defineProperty(container, "offsetHeight", { value: 40 });
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue(
+      rect(100, 50, 100, 20),
+    );
+    vi.spyOn(el, "getBoundingClientRect").mockReturnValue(
+      rect(110, 55, 10, 10),
+    );
+
+    expect(measureRelativeRect(el, container)).toEqual({
+      left: 20,
+      top: 10,
+      width: 20,
+      height: 20,
+    });
+    expect(container.style.transform).toBe("scale(0.5)");
+  });
+
+  it("falls back to scale 1 when the container has no layout box", () => {
+    const container = document.createElement("div");
+    const el = document.createElement("span");
+    container.appendChild(el);
+    document.body.appendChild(container);
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue(
+      rect(0, 0, 0, 0),
+    );
+    vi.spyOn(el, "getBoundingClientRect").mockReturnValue(rect(4, 6, 8, 10));
+
+    expect(measureRelativeRect(el, container)).toEqual({
+      left: 4,
+      top: 6,
+      width: 8,
+      height: 10,
+    });
   });
 });
 
