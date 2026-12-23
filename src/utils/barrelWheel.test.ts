@@ -76,6 +76,31 @@ describe("temporarilyRemoveAncestorsTransform", () => {
     expect(parent.style.transform).toBe("scale(0.5)");
   });
 
+  it("restores an inline !important priority and removes properties that had no inline value", () => {
+    const parent = document.createElement("div");
+    const child = document.createElement("span");
+    parent.style.setProperty("transform", "translateX(4px)", "important");
+    parent.style.scale = "2";
+    // jsdom keeps the priority when a property is assigned; browsers reset it.
+    ["transform", "scale", "rotate", "translate"].forEach((property) =>
+      Object.defineProperty(parent.style, property, {
+        get: () => parent.style.getPropertyValue(property),
+        set: (value: string) => parent.style.setProperty(property, value),
+      }),
+    );
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+
+    const restore = temporarilyRemoveAncestorsTransform(child);
+    restore();
+
+    expect(parent.style.getPropertyValue("transform")).toBe("translateX(4px)");
+    expect(parent.style.getPropertyPriority("transform")).toBe("important");
+    expect(parent.style.scale).toBe("2");
+    expect(parent.style.getPropertyValue("rotate")).toBe("");
+    expect(parent.style.getPropertyValue("translate")).toBe("");
+  });
+
   it("returns a no-op cleanup when given a null element", () => {
     const cleanup = temporarilyRemoveAncestorsTransform(null);
     expect(() => cleanup()).not.toThrow();

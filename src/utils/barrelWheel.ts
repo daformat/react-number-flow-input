@@ -7,11 +7,23 @@ export interface BarrelWheelData {
 
 // removes all transforms on ancestors, returns a cleanup function that restores them
 //
-// The cleanup restores each ancestor's *inline* style exactly as it was before.
-// It must not write back the computed values: while an ancestor is mid
-// `transition: transform` the computed value is an interpolated in-flight
-// matrix, and pinning that as the inline style retargets the transition to it,
-// so the ancestor ends up permanently stuck at the wrong transform.
+// The cleanup restores each ancestor's *inline* declarations (value and
+// priority) exactly as they were. It must not write back the computed values:
+// while an ancestor is mid `transition: transform` the computed value is an
+// interpolated in-flight matrix, and pinning that as the inline style
+// retargets the transition to it, so the ancestor ends up permanently stuck at
+// the wrong transform. A plain `style.transform = value` write would also drop
+// an `!important` priority.
+const NEUTRAL_ANCESTOR_TRANSFORM = {
+  transform: "none",
+  scale: "1",
+  rotate: "0deg",
+  translate: "0 0",
+} as const;
+const ANCESTOR_TRANSFORM_PROPERTIES = Object.keys(
+  NEUTRAL_ANCESTOR_TRANSFORM,
+) as Array<keyof typeof NEUTRAL_ANCESTOR_TRANSFORM>;
+
 export const temporarilyRemoveAncestorsTransform = (
   element: Maybe<Element>,
 ) => {
@@ -20,40 +32,40 @@ export const temporarilyRemoveAncestorsTransform = (
   }
   const cache = new Map<
     HTMLElement,
-    { transform: string; scale: string; rotate: string; translate: string }
+    Array<{ property: string; value: string; priority: string }>
   >();
   let parent = element.parentElement;
   while (parent) {
     const computedStyle = window.getComputedStyle(parent);
-    const hasAny = [
-      computedStyle.transform,
-      computedStyle.scale,
-      computedStyle.rotate,
-      computedStyle.translate,
-    ].some((v) => v !== "none");
+    const hasAny = ANCESTOR_TRANSFORM_PROPERTIES.some(
+      (property) => computedStyle[property] !== "none",
+    );
     if (hasAny) {
-      cache.set(parent, {
-        transform: parent.style.transform,
-        scale: parent.style.scale,
-        rotate: parent.style.rotate,
-        translate: parent.style.translate,
-      });
-      parent.style.transform = "none";
-      parent.style.scale = "1";
-      parent.style.rotate = "0deg";
-      parent.style.translate = "0 0";
+      const inline = parent.style;
+      cache.set(
+        parent,
+        ANCESTOR_TRANSFORM_PROPERTIES.map((property) => ({
+          property,
+          value: inline.getPropertyValue(property),
+          priority: inline.getPropertyPriority(property),
+        })),
+      );
+      ANCESTOR_TRANSFORM_PROPERTIES.forEach((property) =>
+        inline.setProperty(property, NEUTRAL_ANCESTOR_TRANSFORM[property]),
+      );
     }
     parent = parent.parentElement;
   }
   return () => {
-    if (cache.size > 0) {
-      cache.forEach(({ transform, scale, rotate, translate }, parent) => {
-        parent.style.transform = transform;
-        parent.style.scale = scale;
-        parent.style.rotate = rotate;
-        parent.style.translate = translate;
+    cache.forEach((declarations, parent) => {
+      declarations.forEach(({ property, value, priority }) => {
+        if (value) {
+          parent.style.setProperty(property, value, priority);
+        } else {
+          parent.style.removeProperty(property);
+        }
       });
-    }
+    });
   };
 };
 
@@ -93,6 +105,26 @@ export const hasActiveAnimations = (element: HTMLElement): boolean => {
   return element
     .getAnimations({ subtree: true })
     .some((a) => a.playState === "running" || a.playState === "paused");
+};
+
+// Whether the wheel's expected animation window (`data-anim-end-at`) has
+// passed with nothing left animating inside it. A wheel whose transition never
+// started (e.g. the input was hidden while it was set up) fires neither
+// `transitionend` nor `transitioncancel`, so this is the only signal left.
+export const isBarrelWheelSettled = (
+  wheel: HTMLElement,
+  now: number,
+): boolean => {
+  const endAtAttr = wheel.getAttribute("data-anim-end-at");
+  if (endAtAttr === null) {
+    // No deadline stamped yet: the wheel was just created and hasn't started.
+    return false;
+  }
+  const endAt = parseFloat(endAtAttr);
+  if (Number.isFinite(endAt) && now < endAt) {
+    return false;
+  }
+  return !hasActiveAnimations(wheel);
 };
 
 export const cleanupWidthAnimation = (charSpan: HTMLElement): void => {

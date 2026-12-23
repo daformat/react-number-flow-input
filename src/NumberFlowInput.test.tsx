@@ -113,6 +113,43 @@ describe("NumberFlowInput", () => {
     document.body.innerHTML = "";
   });
 
+  describe("Caret restore", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("does not move the caret back when a frame queued for an earlier keystroke fires late", () => {
+      const frames = new Map<number, FrameRequestCallback>();
+      let nextId = 0;
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+        frames.set(++nextId, cb);
+        return nextId;
+      });
+      vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+        frames.delete(id);
+      });
+      render(<NumberFlowInput onChange={() => {}} />);
+      const input = getInput();
+      input.focus();
+      setCursorPosition(input, 0);
+      const press = (key: string) =>
+        fireEvent.keyDown(input, { key, preventDefault: vi.fn() });
+
+      press("1");
+      const queuedByFirstKey = [...frames.keys()];
+      press("5");
+      // A slow frame delivers the first keystroke's callbacks after the second one was typed.
+      queuedByFirstKey.forEach((id) => frames.get(id)?.(0));
+      press("0");
+
+      expect(
+        document.querySelector<HTMLInputElement>(
+          "input[data-numberflow-input-real-input]",
+        )?.value,
+      ).toBe("150");
+    });
+  });
+
   describe("Basic number input", () => {
     it("should allow typing numbers", async () => {
       const onChange = vi.fn();
@@ -3425,6 +3462,36 @@ describe("NumberFlowInput", () => {
             0,
           );
         });
+      });
+
+      it("removes the wheels of a roll that never started, without another edit", async () => {
+        const { rerender } = render(<NumberFlowInput value={2345678} format />);
+        const parent = getInput().parentElement!;
+
+        rerender(<NumberFlowInput value={9973462} format />);
+        await waitFor(() => {
+          const wheels = parent.querySelectorAll("[data-barrel-wheel]");
+          expect(wheels.length).toBeGreaterThan(0);
+          wheels.forEach((wheel) =>
+            expect(wheel.hasAttribute("data-anim-end-at")).toBe(true),
+          );
+        });
+
+        // No transition ever runs, so neither `transitionend` nor
+        // `transitioncancel` fires: only the deadline can clear the wheels.
+        const realNow = performance.now();
+        const now = vi
+          .spyOn(performance, "now")
+          .mockReturnValue(realNow + 2000);
+        try {
+          await waitFor(() => {
+            expect(parent.querySelectorAll("[data-barrel-wheel]")).toHaveLength(
+              0,
+            );
+          });
+        } finally {
+          now.mockRestore();
+        }
       });
 
       it.each([

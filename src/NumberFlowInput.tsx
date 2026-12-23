@@ -19,6 +19,7 @@ import {
   getAllBarrelWheels,
   getBarrelWheel,
   hasActiveAnimations,
+  isBarrelWheelSettled,
   measureRelativeRect,
   repositionBarrelWheel,
   setWidthConstraints,
@@ -348,6 +349,10 @@ export const NumberFlowInput = forwardRef<HTMLElement, NumberFlowInputProps>(
     // `format` / `locale` toggle can cancel the previous animation before
     // starting a new one (no listener / animation leaks).
     const wrapperWidthAnimRef = useRef<Animation | null>(null);
+
+    // The deferred caret restore of the latest edit; an older one would move
+    // the caret back after a faster keystroke.
+    const cursorFrameRef = useRef(0);
 
     // Helper to check if a character is a "raw" character (digit, decimal, or minus)
     const isRawChar = useCallback(
@@ -689,22 +694,9 @@ export const NumberFlowInput = forwardRef<HTMLElement, NumberFlowInputProps>(
       const now = performance.now();
 
       wheelEls.forEach((wheel) => {
-        const endAtAttr = wheel.getAttribute("data-anim-end-at");
-        if (endAtAttr === null) {
-          // No deadline stamped yet — the wheel was just created on the
-          // previous frame and hasn't started animating; leave it alone.
-          return;
+        if (isBarrelWheelSettled(wheel, now)) {
+          cleanupBarrelWheel(wheel);
         }
-        const endAt = parseFloat(endAtAttr);
-        if (Number.isFinite(endAt) && now < endAt) {
-          return;
-        }
-
-        if (hasActiveAnimations(wheel)) {
-          return;
-        }
-
-        cleanupBarrelWheel(wheel);
       });
     }, [cleanupBarrelWheel]);
 
@@ -2436,6 +2428,12 @@ export const NumberFlowInput = forwardRef<HTMLElement, NumberFlowInputProps>(
                 if (!wheel.isConnected) {
                   return;
                 }
+                // A roll that never started (nothing fires `transitionend` or
+                // `transitioncancel`) would otherwise be tracked forever.
+                if (isBarrelWheelSettled(wheel, performance.now())) {
+                  cleanupBarrelWheel(wheel);
+                  return;
+                }
                 if (!charSpan.isConnected || !spanRef.current?.parentElement) {
                   requestAnimationFrame(trackWheelPosition);
                   return;
@@ -2661,7 +2659,8 @@ export const NumberFlowInput = forwardRef<HTMLElement, NumberFlowInputProps>(
             };
 
             setCursor();
-            requestAnimationFrame(setCursor);
+            cancelAnimationFrame(cursorFrameRef.current);
+            cursorFrameRef.current = requestAnimationFrame(setCursor);
           }
         }
       },
