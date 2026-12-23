@@ -1,5 +1,11 @@
 # @daformat/react-number-flow-input
 
+## 1.1.4
+
+### Patch Changes
+
+- (fix): Remove the digit wheels of a roll whose transition never started (for example when the input is hidden while the roll is set up) once their animation window has passed, keep the caret in place when a deferred caret restore from an earlier keystroke fires after a faster one, and keep an ancestor's inline `!important` transform priority when it is temporarily neutralised during measurement
+
 ## 1.1.3
 
 ### Patch Changes
